@@ -2,7 +2,7 @@
 
 `bbt` is a .NET CLI for Bitbucket Cloud pull request workflows.
 
-It supports profile-based authentication, PR read/write operations, structured JSON output for scripting, and a raw API command for endpoints that are not wrapped yet.
+`bbt` has profile-based authentication, commands that read and write pull requests, and structured JSON output for scripts. It also has a raw API command for endpoints that do not have a dedicated command yet.
 
 ## Install
 
@@ -10,20 +10,19 @@ It supports profile-based authentication, PR read/write operations, structured J
 dotnet tool install --global MkDevForge.Bbt
 ```
 
-Verify:
+Verify the installation:
 
 ```bash
 bbt --version
 ```
 
-First run after install:
+Then authenticate:
 
 ```bash
 bbt auth login
 ```
 
-`bbt auth login` is interactive by default (prompts for email and token).  
-For non-interactive use, pass credentials explicitly:
+By default, `bbt auth login` prompts for an email address and an API token. For non-interactive use, pass the credentials as flags:
 
 ```bash
 bbt auth login --email <atlassian-email> --token <api-token>
@@ -31,12 +30,12 @@ bbt auth login --email <atlassian-email> --token <api-token>
 
 ## Requirements
 
-- Bitbucket Cloud account
-- Bitbucket API token
-- Atlassian email address for HTTP Basic auth (`email:token`)
-- Optional: `jq` if you want to use `--jq`
+- A Bitbucket Cloud account
+- A Bitbucket API token
+- The email address of your Atlassian account. `bbt` uses HTTP Basic authentication with `email:token`.
+- Optional: `jq`, for the `--jq` flag
 
-Minimum token scopes required by `bbt`:
+The API token must have at least these scopes:
 
 - `read:repository:bitbucket`
 - `read:workspace:bitbucket`
@@ -46,31 +45,31 @@ Minimum token scopes required by `bbt`:
 
 ## Quick start
 
-1. From your Bitbucket repo folder, login:
+1. Authenticate from the directory of your Bitbucket Cloud repository:
 
 ```bash
 bbt auth login
 ```
 
-2. List open pull requests (workspace/repo inferred from git `origin`):
+2. List the open pull requests. `bbt` reads the workspace and the repository from the Git `origin` remote:
 
 ```bash
 bbt pr list
 ```
 
-3. View the PR for your current branch (or pass an explicit id):
+3. View the pull request of your current branch. You can also pass a pull request ID:
 
 ```bash
 bbt pr view
 ```
 
-4. Get a normalized PR summary object for automation:
+4. Get a normalized pull request summary for scripts:
 
 ```bash
 bbt pr summary --json
 ```
 
-5. Get structured diff JSON:
+5. Get the diff as structured JSON:
 
 ```bash
 bbt pr diff <id> --json
@@ -78,17 +77,18 @@ bbt pr diff <id> --json
 
 ## Commands
 
-### Auth
+### Authentication
 
 - `bbt auth login [--email <email>] [--token <token>] [--workspace <slug>] [--profile <name>]`
 - `bbt auth switch <profile>`
 - `bbt auth status [--check]`
 - `bbt auth logout [--profile <name>]`
 
-`auth login` validates credentials with Bitbucket before saving. If `--workspace` is provided, it also validates access and stores it as the profile default workspace.  
-`auth status --check` performs a live API check.
+`auth login` validates the credentials with Bitbucket Cloud before it saves them. If you pass `--workspace`, `auth login` also validates your access to that workspace. It then stores the workspace as the default workspace of the profile.
 
-If `--email`/`--token` are omitted, `auth login` prompts interactively (unless stdin is redirected). When prompting for a token, it prints the minimum required scopes above.
+If you omit `--email` or `--token`, `auth login` prompts for the missing value. It does not prompt when stdin is redirected. Before `auth login` prompts for a token, it prints the minimum token scopes.
+
+`auth status --check` validates the credentials against the live API.
 
 ### Pull requests
 
@@ -104,21 +104,32 @@ If `--email`/`--token` are omitted, `auth login` prompts interactively (unless s
 
 Notes:
 
-- For `pr view`, `pr summary`, `pr diff`, `pr comments`, and `pr threads`, `<id>` is optional.
-- If `<id>` is omitted, `bbt` tries to resolve the PR from your current git branch.
+- `<id>` is optional for `pr view`, `pr summary`, `pr diff`, `pr comments`, and `pr threads`. If you omit `<id>`, `bbt` uses the pull request of your current Git branch.
+- `pr comment` and `pr review` always require a pull request ID.
 - `pr list` defaults to `--state OPEN`.
-- `pr comment` and `pr review` always require explicit PR id.
-- Inline comments default to `--side to` (new side).
-- `pr summary --json` emits one normalized metrics-friendly object. `mergedAt` comes from the PR activity log's `MERGED` state transition when Bitbucket exposes it; otherwise it is `null` instead of falling back to `updated_on`.
-- `pr comments` defaults to newest-first (`--sort -created_on`) and returns one page by default (50 comments). Use `--paginate`, a larger `--pagelen`, or `--limit` to fetch more.
-- `pr threads` groups comments into discussion threads (root + replies, including nested replies). Threads are ordered by discovery sort (default: `--sort -created_on`); with `--contains/-q`, ordering is based on the newest matching comment. Defaults: `--limit 20`, `--pagelen 100`.
-- `pr create` defaults `--source` to the current git branch, `--destination` to the repository main branch, and `--title` to the subject of the latest commit on the source branch (the pushed `origin/<source>` tip when available; only when the checkout's origin is the target repository). The source branch must already be pushed. `--reviewer` accepts a UUID (`{...}`) or an Atlassian account id and can be repeated.
-- `pr review --body/--body-file` posts a global comment first, then performs the review action.
-- Write requests (POST) are retried only on `429`. After a gateway error or a lost connection they are not resent, because Bitbucket may already have applied them; check the current state before you run the command again.
+- Inline comments default to `--side to`, which is the new side of the diff.
+- `pr summary --json` prints one normalized object for metrics.
+  - If the activity log of the pull request has a `MERGED` state transition, `bbt` reads `mergedAt` from that entry.
+  - If Bitbucket Cloud does not show that transition, `mergedAt` is `null`. `bbt` does not use `updated_on` as a substitute.
+- `pr comments` defaults to `--sort -created_on`, which puts the newest comment first.
+  - By default, it returns one page of 50 comments.
+  - To get more comments, use `--paginate`, a larger `--pagelen`, or `--limit`.
+- `pr threads` groups comments into discussion threads. A thread is a root comment and all its replies, nested replies included.
+  - The `--sort` flag sets the order of the threads. It defaults to `-created_on`.
+  - If you use `--contains` or `-q`, the newest matching comment of each thread sets the order.
+  - The defaults are `--limit 20` and `--pagelen 100`.
+- `pr create`:
+  - Push the source branch before you run `pr create`.
+  - `--source` defaults to the current Git branch.
+  - `--destination` defaults to the main branch of the repository.
+  - `--title` defaults to the subject of the latest commit on the source branch. `bbt` reads the pushed `origin/<source>` tip when it is available. This default applies only when the `origin` of the checkout is the target repository.
+  - `--reviewer` accepts a UUID in `{...}` format or an Atlassian account ID. You can pass `--reviewer` more than once.
+- If you pass `--body` or `--body-file` to `pr review`, `bbt` posts a global comment first. Then it applies the review action.
+- `bbt` retries a POST or PATCH request only after a `429` response. After a gateway error or a lost connection, `bbt` does not send the request again, because Bitbucket Cloud has possibly applied it. Check the current state before you run the command again.
 
-#### PR comment threads (recommended)
+#### Pull request comment threads
 
-Use this during code review to focus on discussions instead of a flat comment list.
+During code review, prefer `pr threads` to `pr comments`. It shows discussions instead of a flat list of comments.
 
 ```bash
 # newest active threads for the PR of your current branch
@@ -141,13 +152,12 @@ bbt pr threads --limit 50
 
 - `bbt api <PATH> <METHOD> [--input <file>] [--paginate]`
 
-`--paginate` follows Bitbucket `next` links and emits a merged `values` array.
-`bbt api <METHOD> <PATH> ...` is also accepted.
+`--paginate` follows the Bitbucket Cloud `next` links and prints one merged `values` array. `bbt` also accepts the method before the path: `bbt api <METHOD> <PATH> ...`.
 
-Path placeholders:
+`bbt` replaces these placeholders in the path:
 
 - `{workspace}`
-- `{repo}` / `{repo_slug}`
+- `{repo}` or `{repo_slug}`
 
 Example:
 
@@ -160,35 +170,35 @@ bbt api "/repositories/{workspace}/{repo}/pullrequests?state=OPEN&pagelen=10" GE
 - `bbt llms`
 - `bbt llms --json`
 
-Use this to print a single, complete CLI capability reference for AI/automation tooling.
+These commands print one complete reference of the CLI for AI and automation tools.
 
 ## Output and scripting flags
 
-Most commands support:
+Most commands support these flags:
 
-- `--json` for structured output
-- `--fields <csv>` to keep top-level fields from JSON output
-- `--jq <expr>` to pipe JSON through external `jq`
-- `--quiet` for minimal output
-- `--verbose` for request diagnostics to stderr
-- `--no-retry` to disable transient retry/backoff
+- `--json` prints structured output.
+- `--fields <csv>` keeps only the listed top-level fields of the JSON output.
+- `--jq <expr>` sends the JSON output through the external `jq` program.
+- `--quiet` prints minimal output.
+- `--verbose` prints request diagnostics to stderr.
+- `--no-retry` disables the retry and backoff for transient errors.
 
 Rules:
 
-- `--fields` and `--jq` require `--json`
-- `--json` and `--quiet` are mutually exclusive
-- `jq` is optional unless `--jq` is used
+- `--fields` and `--jq` require `--json`.
+- You cannot use `--json` and `--quiet` together.
+- `jq` is necessary only when you use `--jq`.
 
-## Workspace/repo resolution
+## Workspace and repository resolution
 
-When a command needs workspace/repo, resolution order is:
+When a command requires a workspace and a repository, `bbt` looks for them in this order:
 
-1. CLI flags (`--workspace`, `--repo`)
-2. Environment (`BBT_WORKSPACE`, `BBT_REPO`)
-3. Current profile defaults
-4. Git `origin` URL (`https://bitbucket.org/<workspace>/<repo>.git` or `git@bitbucket.org:<workspace>/<repo>.git`)
+1. CLI flags: `--workspace` and `--repo`
+2. Environment variables: `BBT_WORKSPACE` and `BBT_REPO`
+3. The defaults of the current profile
+4. The Git `origin` URL: `https://bitbucket.org/<workspace>/<repo>.git` or `git@bitbucket.org:<workspace>/<repo>.git`
 
-Workspace and repo can come from different sources in the same invocation.
+The workspace and the repository can come from different sources in the same command.
 
 ## Environment variables
 
@@ -196,26 +206,26 @@ Workspace and repo can come from different sources in the same invocation.
 - `BBT_TOKEN`
 - `BBT_WORKSPACE`
 - `BBT_REPO`
-- `BBT_BASE_URL` (default: `https://api.bitbucket.org/2.0`)
-- `BBT_ALLOW_INSECURE_HTTP` (set to allow sending credentials over `http://` URLs; not recommended)
-- `BBT_DISABLE_CRL_CHECK` (set to disable TLS certificate revocation checking)
+- `BBT_BASE_URL`: the default is `https://api.bitbucket.org/2.0`.
+- `BBT_ALLOW_INSECURE_HTTP`: set this variable to let `bbt` send credentials over `http://` URLs. This is not recommended.
+- `BBT_DISABLE_CRL_CHECK`: set this variable to disable the TLS certificate revocation check.
 
-Environment values override profile values.
+Environment variables override profile values.
 
-## Credential and config storage
+## Credential and configuration storage
 
-- Non-secret config is stored in `config.json` under OS-specific app config directories.
-- Tokens are stored in:
+- `bbt` stores non-secret configuration in `config.json`, in the application configuration directory of the operating system.
+- `bbt` stores API tokens in these locations:
   - macOS: Keychain
   - Windows: Credential Manager
-  - Linux: `secret-tool` when available
-  - Linux fallback: token file with restrictive permissions (`0600`)
+  - Linux: `secret-tool`, when it is available
+  - Linux fallback: a token file with `0600` permissions
 
 ## Current scope
 
-- Bitbucket Cloud only
-- API token auth only (no OAuth flow yet)
-- No dedicated `pr comment edit` command yet (you can use `bbt api PUT .../comments/{id}`)
+- `bbt` supports Bitbucket Cloud only.
+- `bbt` supports API token authentication only. It does not have an OAuth flow yet.
+- `bbt` does not have a dedicated `pr comment edit` command yet. Use `bbt api PUT .../comments/{id}` instead.
 
 ## License
 
