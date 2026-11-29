@@ -1,6 +1,6 @@
 # Bitbucket Cloud API contracts (bbt v0.1)
 
-This document pins the API contracts that `bbt` v0.1 depends on. It is intentionally narrow in scope: only the endpoints and fields used by the v0.1 command surface.
+This document records the API contracts that `bbt` v0.1 uses. It covers only the endpoints and fields that the v0.1 commands use.
 
 Last reviewed: 2026-04-17
 
@@ -8,7 +8,7 @@ Last reviewed: 2026-04-17
 
 ### Base URL
 
-All requests are made against:
+`bbt` sends all requests to this base URL:
 
 ```
 https://api.bitbucket.org/2.0
@@ -16,22 +16,22 @@ https://api.bitbucket.org/2.0
 
 ### Authentication (API token)
 
-`bbt` uses **HTTP Basic Authentication** with the Atlassian account email address as the username and a **Bitbucket API token** as the password:
+`bbt` uses HTTP Basic authentication. The username is the email address of the Atlassian account. The password is a Bitbucket API token.
 
 ```
 Authorization: Basic base64("<email>:<api_token>")
 ```
 
-`bbt` never prints tokens and never logs the Authorization header.
+`bbt` does not print tokens and does not log the `Authorization` header.
 
-### Headers we send
+### Headers that `bbt` sends
 
-- `Accept: application/json` (default; overridden for diff download)
+- `Accept: application/json`. This is the default. `bbt` overrides it when it downloads a diff.
 - `User-Agent: bbt/<version>`
 
-### Error response shape (how we surface it)
+### Error response shape
 
-Bitbucket error responses are typically JSON objects shaped like:
+A Bitbucket Cloud error response is usually a JSON object with this shape:
 
 ```json
 {
@@ -44,16 +44,16 @@ Bitbucket error responses are typically JSON objects shaped like:
 }
 ```
 
-`bbt` surfaces:
-- HTTP status code + reason
-- `error.message` / `error.detail` when present
-- raw response text when the body is not valid JSON
+For an error response, `bbt` shows:
+- the HTTP status code and reason
+- `error.message` and `error.detail`, when they are present
+- the raw response text, when the body is not valid JSON
 
-## 2) Pagination + filtering/sorting
+## 2) Pagination, filtering, and sorting
 
 ### Paging envelope
 
-Most list endpoints return an object with:
+Most list endpoints return an object with this shape:
 
 ```json
 {
@@ -65,29 +65,37 @@ Most list endpoints return an object with:
 }
 ```
 
-`bbt` follows `next` until it is absent, or until `--limit` is reached.
+The command sets how far `bbt` follows `next`:
+- `pr list`, the pull request lookup by branch, and the activity log: `bbt` follows `next` until a response has no `next`. `pr list` stops earlier if it reaches `--limit`.
+- `pr comments`: `bbt` gets one page. It follows `next` only when you pass `--paginate`, or when `--limit` is larger than the page length. With `--page` and without `--paginate`, `bbt` gets only that page.
+- `pr threads`: `bbt` follows `next` until it has `--limit` threads, or until a response has no `next`.
+- `bbt api`: `bbt` follows `next` only when you pass `--paginate`.
 
-### Query params used by `bbt`
+### Query parameters that `bbt` uses
 
-- `page` (int, optional)
-- `pagelen` (int, optional; we default to 50)
-- `state` (string; for PR list: `OPEN|MERGED|DECLINED|SUPERSEDED`)
+- `pagelen`: integer. `bbt` sends it on the first request of each list.
+- `page`: optional integer, for the comment list.
+- `state`: string, for the pull request list. `bbt` sends one value. The values are `OPEN|MERGED|DECLINED|SUPERSEDED`.
+- `sort`: optional string, for the comment list.
+- `q`: optional string, for the comment list.
 
-Note: Bitbucket Cloud also supports query filtering via `q` on many endpoints. `bbt` v0.1 **does not depend** on `q` for “PR by branch” resolution; it lists open PRs and filters client-side.
+The endpoint sections below give the default values.
+
+Note: `bbt` does not use `q` to find a pull request by branch. It lists the open pull requests and filters them in the client.
 
 ## 3) Endpoint contracts (v0.1)
 
 In all paths below:
-- `{workspace}` is the workspace slug
-- `{repo_slug}` is the repository slug
-- `{pull_request_id}` is the PR integer id
+- `{workspace}` is the workspace slug.
+- `{repo_slug}` is the repository slug.
+- `{pull_request_id}` is the integer ID of the pull request.
 
-### 3.1 Auth validation
+### 3.1 Authentication validation
 
 #### `GET /user`
 
-Used by:
-- `bbt auth login` (validate credentials)
+Commands that use this endpoint:
+- `bbt auth login`, to validate the credentials
 - `bbt auth status --check`
 
 Request:
@@ -100,133 +108,144 @@ Authorization: Basic …
 
 Responses:
 - `200 application/json`: current user object
-- `401 application/json`: invalid/missing credentials
+- `401 application/json`: invalid or missing credentials
 
-Minimal fields `bbt` relies on:
-- `display_name` (string)
-- `nickname` (string)
-- `uuid` (string)
+Fields that `bbt` uses:
+- `display_name`: string
+- `nickname`: string
+- `uuid`: string
 
 #### `GET /workspaces/{workspace}`
 
-Used by:
-- `bbt auth login --workspace <slug>` (validate workspace slug and access)
+Commands that use this endpoint:
+- `bbt auth login --workspace <slug>`, to validate the workspace slug and the access to the workspace
 
 Responses:
 - `200 application/json`: workspace object
-- `401 application/json`: invalid/missing credentials
-- `404 application/json`: workspace not found / no access
+- `401 application/json`: invalid or missing credentials
+- `404 application/json`: workspace not found, or no access
 
-Minimal fields `bbt` relies on:
-- `slug` (string)
-- `name` (string)
+Fields that `bbt` uses:
+- `slug`: string
+- `name`: string
 
 ### 3.2 Pull requests
 
 #### `GET /repositories/{workspace}/{repo_slug}/pullrequests`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr list`
-- `bbt pr view` (when `<id>` is omitted; list+filter by `source.branch.name`)
-- `bbt pr summary` (when `<id>` is omitted; list+filter by `source.branch.name`)
-- `bbt pr diff` (when `<id>` is omitted)
-- `bbt pr comments` (when `<id>` is omitted)
+- `bbt pr view`, `bbt pr summary`, `bbt pr diff`, `bbt pr comments`, and `bbt pr threads`, when you omit `<id>`. `bbt` lists the open pull requests and filters them by `source.branch.name`.
 
 Query parameters:
-- `state` (repeatable, optional; default behavior returns OPEN only)
-- `page`, `pagelen` (paging)
+- `state`: `bbt` always sends one value. `pr list` sends the `--state` value, which defaults to `OPEN`. The lookup by branch sends `OPEN`.
+- `pagelen`: `bbt` sends 50.
 
 Responses:
-- `200 application/json`: paginated PR list
-- `401` (may be empty body)
-- `404 application/json`: repo not found/no access
+- `200 application/json`: paginated pull request list
+- `401`: the body can be empty
+- `404 application/json`: repository not found, or no access
 
-Minimal fields `bbt` relies on:
-- `id` (int)
-- `title` (string)
-- `state` (string)
-- `author` (object; display name/nickname/uuid)
-- `source.branch.name` (string)
-- `destination.branch.name` (string)
-- `links.html.href` (string)
-- `created_on`, `updated_on` (ISO 8601)
+Fields that `bbt` uses:
+- `id`: integer
+- `title`: string
+- `state`: string
+- `author`: object with the display name, nickname, and UUID
+- `source.branch.name`: string
+- `destination.branch.name`: string
+- `links.html.href`: string
+- `created_on` and `updated_on`: ISO 8601 timestamps
 
 #### `GET /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr view <id>`
 - `bbt pr summary <id>`
 
 Responses:
-- `200 application/json`: PR object
-- `401` (may be empty body)
-- `404 application/json`: not found/no access
+- `200 application/json`: pull request object
+- `401`: the body can be empty
+- `404 application/json`: not found, or no access
 
-Minimal fields `bbt` relies on (in addition to list fields):
-- `description` (string)
-- `comment_count` (int; total PR comments count)
-- `reviewers[]` (array of accounts)
-- `participants[]` (array; used for “approved/changes_requested” state)
+Fields that `bbt` uses, in addition to the list fields:
+- `description`: string
+- `comment_count`: integer. The total number of comments on the pull request.
+- `reviewers[]`: array of accounts
+- `participants[]`: array. `bbt` reads the approved and changes-requested states from it.
 
 #### `GET /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/activity`
 
-Used by:
-- `bbt pr summary <id>` (only when the PR state is `MERGED`, to derive `mergedAt`)
+Commands that use this endpoint:
+- `bbt pr summary <id>`, only when the state of the pull request is `MERGED`. `bbt` gets `mergedAt` from this endpoint.
 
 Responses:
 - `200 application/json`: paginated activity log
-- `401` (may be empty body)
-- `404 application/json`: not found/no access
+- `401`: the body can be empty
+- `404 application/json`: not found, or no access
 
-Minimal fields `bbt` relies on:
-- `values[].update.state` (string; `MERGED` entries indicate the merge state transition)
-- `values[].update.date` (ISO 8601; exact timestamp used for `mergedAt`)
+Fields that `bbt` uses:
+- `values[].update.state`: string. An entry with `MERGED` marks the merge state transition.
+- `values[].update.date`: ISO 8601 timestamp. `bbt` uses this exact timestamp for `mergedAt`.
 
 Notes:
-- `bbt` does not use `updated_on` as a merged timestamp fallback.
-- If no activity entry with `update.state == MERGED` is returned, `mergedAt` is emitted as `null`.
+- `bbt` does not use `updated_on` as a substitute for the merge timestamp.
+- If Bitbucket Cloud returns no activity entry with `update.state == MERGED`, `bbt` sets `mergedAt` to `null`.
 
 #### `GET /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/diff`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr diff`
 
 Contract notes:
-- The endpoint responds with **`302` redirect** to a diff resource. The client must follow the redirect and download the diff text.
-- The redirected resource is typically `text/plain` unified diff.
+- The endpoint responds with a `302` redirect to a diff resource. The client must follow the redirect and download the diff text.
+- The diff resource is usually a `text/plain` unified diff.
 
 Responses:
-- `302` (no body) with `Location: …`
+- `302`: no body. The `Location: …` header gives the diff resource.
 
 #### `GET /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/comments`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr comments`
+- `bbt pr threads`
+
+Query parameters:
+- `pagelen`: 1 to 100. `pr comments` sends 50 by default. With `--paginate` it sends 100. With `--limit` it sends the smaller of `--limit` and 100. `pr threads` sends 100 by default.
+- `page`: optional. `pr comments` sends it for `--page`.
+- `sort`: the default is `-created_on` for the two commands.
+- `q`: optional. For `--contains <text>`, `bbt` sends `content.raw~"<text>"`. For `-q/--query`, `bbt` sends your expression.
+
+`pr threads` makes the requests in two steps:
+- If you pass `--contains`, `-q`, or a `--sort` other than the default, `bbt` first lists the matching comments with `sort` and `q`.
+- `bbt` then lists the comments with `sort=-created_on` and no `q`, and groups them into threads by `parent.id`.
 
 Responses:
 - `200 application/json`: paginated comment list
 - `403 application/json`: insufficient permission
-- `404 application/json`: PR not found/no access
+- `404 application/json`: pull request not found, or no access
 
-Minimal fields `bbt` relies on:
-- `id` (int)
-- `content.raw` / `content.html` (string)
-- `inline` (object; see below)
-- `user` (account)
-- `created_on` (ISO 8601)
-- `links.html.href` (string)
+Fields that `bbt` uses:
+- `id`: integer
+- `content.raw`: string
+- `inline`: object. The `POST` endpoint below shows its fields.
+- `user`: account
+- `parent.id`: integer. Only a reply has this field.
+- `created_on` and `updated_on`: ISO 8601 timestamps
+- `deleted`: boolean
+- `links.html.href`: string
 
 #### `POST /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/comments`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr comment`
-- `bbt pr review` (when `--body*` is provided; posts a global comment first)
+- `bbt pr review`, when you pass `--body` or `--body-file`. `bbt` posts a global comment first.
 
 Request body:
 
 ```json
 {
-  "content": { "raw": "text", "markup": "markdown" },
+  "content": { "raw": "text" },
+  "parent": { "id": 123 },
   "inline": {
     "path": "src/Foo.cs",
     "to": 42,
@@ -236,21 +255,22 @@ Request body:
 ```
 
 Rules:
-- `content.raw` is required.
-- `content.markup` is always `"markdown"` in v0.1.
-- Inline anchor is optional.
-- `inline.path` is required when anchoring.
-- New-side (default): use `to` (single line) or `start_to` + `to` (range).
-- Old-side (for deletions): use `from` (single line) or `start_from` + `from` (range).
+- `content.raw` is mandatory. `bbt` sends no other field in `content`.
+- `parent.id` is optional. For `--reply-to`, `bbt` sends the ID of the comment that you reply to.
+- The inline anchor is optional.
+- The example shows all fields. `bbt` sends `parent` or `inline`, not the two together.
+- An inline anchor must have `inline.path`.
+- New side, which is the default: set `to` for one line, or `start_to` and `to` for a range.
+- Old side, for deleted lines: set `from` for one line, or `start_from` and `from` for a range.
 
 Responses:
 - `201 application/json`: created comment object
 - `403 application/json`: insufficient permission
-- `404 application/json`: PR not found/no access
+- `404 application/json`: pull request not found, or no access
 
 #### `POST /repositories/{workspace}/{repo_slug}/pullrequests`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr create`
 
 Request body:
@@ -268,43 +288,43 @@ Request body:
 ```
 
 Rules:
-- `title` and `source.branch.name` are required.
-- `destination` is omitted when `--destination` is not given; Bitbucket then uses the repository main branch.
-- `description`, `reviewers`, `close_source_branch`, and `draft` are omitted unless set.
-- Reviewer values wrapped in braces are sent as `uuid`; all other values are sent as `account_id`.
+- `title` and `source.branch.name` are mandatory.
+- If you do not pass `--destination`, `bbt` omits `destination`. Bitbucket Cloud then uses the main branch of the repository.
+- `bbt` omits `description`, `reviewers`, `close_source_branch`, and `draft` unless you set them.
+- If a reviewer value is in braces, `bbt` sends it as `uuid`. `bbt` sends all other values as `account_id`.
 
 Responses:
 - `201 application/json`: created pull request object
-- `400 application/json`: invalid request (e.g., source branch not found, invalid reviewer)
+- `400 application/json`: invalid request. For example, the source branch does not exist or a reviewer is invalid.
 - `403 application/json`: insufficient permission
-- `404 application/json`: repository not found/no access
+- `404 application/json`: repository not found, or no access
 
 ### 3.3 Review actions
 
 #### `POST /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/approve`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr review --approve`
 
 Responses:
 - `200 application/json`: participant object
-- `401 application/json`: invalid/missing credentials
-- `404 application/json`: not found/no access
+- `401 application/json`: invalid or missing credentials
+- `404 application/json`: not found, or no access
 
 #### `DELETE /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/approve`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr review --unapprove`
 
 Responses:
-- `204` (no body)
-- `400 application/json`: invalid state (e.g., unapprove when not approved)
+- `204`: no body
+- `400 application/json`: invalid state. For example, you did not approve the pull request.
 - `401 application/json`
 - `404 application/json`
 
 #### `POST /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/request-changes`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr review --request-changes`
 
 Responses:
@@ -315,34 +335,35 @@ Responses:
 
 #### `DELETE /repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}/request-changes`
 
-Used by:
+Commands that use this endpoint:
 - `bbt pr review --unrequest-changes`
 
 Responses:
-- `204` (no body)
+- `204`: no body
 - `400 application/json`
 - `401 application/json`
 - `404 application/json`
 
-## 4) CLI → API mapping table (v0.1)
+## 4) CLI to API mapping table (v0.1)
 
 | CLI command | HTTP calls | Notes |
 | --- | --- | --- |
-| `bbt auth login` | `GET /user` (+ `GET /workspaces/{workspace}` when `--workspace`) | Validates before storing token. |
-| `bbt auth status --check` | `GET /user` | `--check` is the only mode that hits the network. |
-| `bbt pr list` | `GET /repositories/{ws}/{repo}/pullrequests?state=…` (paged) | Defaults to `state=OPEN`. |
-| `bbt pr view <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}` | If `<id>` omitted: list open PRs and filter by branch name. |
-| `bbt pr summary <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}` + `GET /repositories/{ws}/{repo}/pullrequests/{id}/diff` + `GET /repositories/{ws}/{repo}/pullrequests/{id}/activity` (MERGED only) | Uses `comment_count` from the PR object; `mergedAt` comes from the latest activity `update.state == MERGED`, else `null`. |
-| `bbt pr diff <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}/diff` (follow 302) | Human mode prints raw diff; JSON mode parses diff. |
-| `bbt pr comments <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}/comments` (paged) | If `<id>` omitted: resolve PR by branch first. |
-| `bbt pr create` | `POST /repositories/{ws}/{repo}/pullrequests` | Source defaults to current branch; title defaults to latest commit subject. |
-| `bbt pr comment <id>` | `POST /repositories/{ws}/{repo}/pullrequests/{id}/comments` | Inline anchor uses `inline.*` fields. |
-| `bbt pr review …` | (optional) `POST …/comments` then `POST`/`DELETE` approve/request-changes | Body is posted as a global comment. |
-| `bbt api …` | Any method/path | Optional `--paginate` merges `values` from `next` pages. |
+| `bbt auth login` | `GET /user`. With `--workspace`, also `GET /workspaces/{workspace}`. | `bbt` validates the credentials before it stores the token. |
+| `bbt auth status --check` | `GET /user` | `--check` is the only mode that uses the network. |
+| `bbt pr list` | `GET /repositories/{ws}/{repo}/pullrequests?state=…`, paged | The default is `state=OPEN`. |
+| `bbt pr view <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}` | If you omit `<id>`, `bbt` lists the open pull requests and filters them by branch name. |
+| `bbt pr summary <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}`, `GET /repositories/{ws}/{repo}/pullrequests/{id}/diff`, and for a merged pull request `GET /repositories/{ws}/{repo}/pullrequests/{id}/activity` | `bbt` reads `comment_count` from the pull request object. `mergedAt` comes from the latest activity entry with `update.state == MERGED`. If there is no such entry, `mergedAt` is `null`. |
+| `bbt pr diff <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}/diff`, then the target of the `302` redirect | Human mode prints the raw diff. JSON mode parses the diff. |
+| `bbt pr comments <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}/comments` | If you omit `<id>`, `bbt` first finds the pull request by branch. `bbt` gets one page unless you pass `--paginate` or a larger `--limit`. |
+| `bbt pr threads <id>` | `GET /repositories/{ws}/{repo}/pullrequests/{id}/comments`, paged | `bbt` reads the comments from newest to oldest and groups them by root comment. With a filter or a custom `--sort`, `bbt` first lists the matching comments. |
+| `bbt pr create` | `POST /repositories/{ws}/{repo}/pullrequests` | The source defaults to the current branch. The title defaults to the subject of the latest commit. |
+| `bbt pr comment <id>` | `POST /repositories/{ws}/{repo}/pullrequests/{id}/comments` | An inline anchor uses the `inline.*` fields. `--reply-to` uses `parent.id`. |
+| `bbt pr review …` | Optional `POST …/comments`, then `POST` or `DELETE` on `approve` or `request-changes` | `bbt` posts the body as a global comment. |
+| `bbt api …` | Any method and path | With `--paginate`, `bbt` merges the `values` of all `next` pages. |
 
 ## 5) Contract verification checklist (manual)
 
-The commands below use env vars so you can copy/paste without committing secrets:
+The commands below read their values from environment variables. You can copy and paste the commands, and no secret goes into a commit.
 
 ```bash
 export BBT_EMAIL='user@example.com'
@@ -351,51 +372,51 @@ export BBT_WORKSPACE='my-workspace'
 export BBT_REPO='my-repo'
 ```
 
-### Validate auth
+### Validate the authentication
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" \\
-  -H 'Accept: application/json' \\
+curl -u "$BBT_EMAIL:$BBT_TOKEN" \
+  -H 'Accept: application/json' \
   'https://api.bitbucket.org/2.0/user'
 ```
 
-### Validate workspace
+### Validate the workspace
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" \\
-  -H 'Accept: application/json' \\
-  \"https://api.bitbucket.org/2.0/workspaces/$BBT_WORKSPACE\"
+curl -u "$BBT_EMAIL:$BBT_TOKEN" \
+  -H 'Accept: application/json' \
+  "https://api.bitbucket.org/2.0/workspaces/$BBT_WORKSPACE"
 ```
 
-### List PRs (open)
+### List the open pull requests
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" \\
-  -H 'Accept: application/json' \\
-  \"https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests?state=OPEN&pagelen=50\"
+curl -u "$BBT_EMAIL:$BBT_TOKEN" \
+  -H 'Accept: application/json' \
+  "https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests?state=OPEN&pagelen=50"
 ```
 
-### Fetch diff (follow redirect)
+### Get the diff and follow the redirect
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" -v \\
-  \"https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/diff\"
+curl -u "$BBT_EMAIL:$BBT_TOKEN" -v \
+  "https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/diff"
 ```
 
-### Post a global PR comment
+### Post a global pull request comment
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" \\
-  -H 'Content-Type: application/json' \\
-  -d '{\"content\":{\"raw\":\"hello from curl\",\"markup\":\"markdown\"}}' \\
-  \"https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/comments\"
+curl -u "$BBT_EMAIL:$BBT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"content":{"raw":"hello from curl"}}' \
+  "https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/comments"
 ```
 
-### Post an inline PR comment
+### Post an inline pull request comment
 
 ```bash
-curl -u \"$BBT_EMAIL:$BBT_TOKEN\" \\
-  -H 'Content-Type: application/json' \\
-  -d '{\"content\":{\"raw\":\"inline comment\",\"markup\":\"markdown\"},\"inline\":{\"path\":\"src/Foo.cs\",\"to\":42}}' \\
-  \"https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/comments\"
+curl -u "$BBT_EMAIL:$BBT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"content":{"raw":"inline comment"},"inline":{"path":"src/Foo.cs","to":42}}' \
+  "https://api.bitbucket.org/2.0/repositories/$BBT_WORKSPACE/$BBT_REPO/pullrequests/<PR_ID>/comments"
 ```
